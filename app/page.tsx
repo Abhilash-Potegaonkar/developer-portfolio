@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUpRight,
   BrainCircuit,
@@ -20,13 +20,48 @@ import {
 } from "lucide-react";
 
 type ThemeMode = "dark" | "light";
+const THEME_CHANGE_EVENT = "portfolio-theme-change";
+
+function getThemeSnapshot(): ThemeMode {
+  const storedTheme = window.localStorage.getItem("theme");
+
+  if (storedTheme === "light" || storedTheme === "dark") {
+    return storedTheme;
+  }
+
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function getServerThemeSnapshot(): ThemeMode {
+  return "dark";
+}
+
+function subscribeToTheme(callback: () => void) {
+  const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+  window.addEventListener("storage", callback);
+  window.addEventListener(THEME_CHANGE_EVENT, callback);
+  colorScheme.addEventListener("change", callback);
+
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(THEME_CHANGE_EVENT, callback);
+    colorScheme.removeEventListener("change", callback);
+  };
+}
+
+function saveTheme(theme: ThemeMode) {
+  window.localStorage.setItem("theme", theme);
+  window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
+}
+
 type SkillGroup = {
   title: string;
   items: string[];
 };
 
 type Metric = {
-  value: string;
+  value: number;
+  suffix: string;
   label: string;
 };
 
@@ -61,12 +96,12 @@ const navItems = [
 ] as const;
 
 const profileMetrics: Metric[] = [
-  { value: "3+", label: "Years Experience" },
-  { value: "5000+", label: "Internal Users" },
-  { value: "47%", label: "Build Time Reduction" },
-  { value: "40%", label: "Build Stability Improvement" },
-  { value: "30%", label: "Data-Fetch Error Reduction" },
-  { value: "35%", label: "Fewer Navigation Steps" },
+  { value: 3, suffix: "+", label: "Years Experience" },
+  { value: 5000, suffix: "+", label: "Internal Users" },
+  { value: 47, suffix: "%", label: "Build Time Reduction" },
+  { value: 40, suffix: "%", label: "Build Stability Improvement" },
+  { value: 30, suffix: "%", label: "Data-Fetch Error Reduction" },
+  { value: 35, suffix: "%", label: "Fewer Navigation Steps" },
 ];
 
 const skillGroups: SkillGroup[] = [
@@ -232,7 +267,7 @@ function PreviewGraphic({ type }: { type: Project["preview"] }) {
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
             <div className="mb-3 flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--text-soft)]">Attendance</span>
-              <span className="rounded-full bg-[var(--accent-soft)] px-2 py-1 text-[10px] font-medium text-[var(--accent-strong)]">Live</span>
+              <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[10px] font-medium">Illustration</span>
             </div>
             <div className="space-y-2">
               {Array.from({ length: 4 }).map((_, index) => (
@@ -273,9 +308,9 @@ function PreviewGraphic({ type }: { type: Project["preview"] }) {
       <div className="rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-soft)] p-4 shadow-[0_18px_60px_rgba(5,8,18,0.25)]">
         <div className="mb-3 flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">
           <span>Route overview</span>
-          <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1">Live</span>
+          <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1">Illustration</span>
         </div>
-        <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[radial-gradient(circle_at_center,_rgba(125,211,252,0.12),_transparent_50%),linear-gradient(180deg,#0e1726,#0a0f1a)] p-3">
+        <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[#1f201c] p-3">
           <div className="absolute inset-4 rounded-[1.25rem] border border-dashed border-[var(--border)]" />
           <div className="relative h-40">
             <div className="absolute left-[18%] top-[22%] h-[2px] w-[58%] rotate-12 bg-[var(--accent)]/80" />
@@ -294,7 +329,7 @@ function PreviewGraphic({ type }: { type: Project["preview"] }) {
     <div className="rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-soft)] p-4 shadow-[0_18px_60px_rgba(5,8,18,0.25)]">
       <div className="mb-3 flex items-center justify-between text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">
         <span>Documents</span>
-        <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1">My Files</span>
+        <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-1">Illustration</span>
       </div>
       <div className="grid gap-3 sm:grid-cols-[0.8fr_1.2fr]">
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3">
@@ -326,27 +361,65 @@ function PreviewGraphic({ type }: { type: Project["preview"] }) {
   );
 }
 
+function AnimatedMetric({ value, suffix }: { value: number; suffix: string }) {
+  const [displayValue, setDisplayValue] = useState(value);
+  const metricRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const element = metricRef.current;
+
+    if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+
+    let animationFrame = 0;
+    let hasStarted = false;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting || hasStarted) {
+          return;
+        }
+
+        hasStarted = true;
+        const startTime = performance.now();
+        const duration = 1100;
+
+        const animate = (time: number) => {
+          const progress = Math.min((time - startTime) / duration, 1);
+          const easedProgress = 1 - (1 - progress) ** 3;
+
+          setDisplayValue(Math.round(value * easedProgress));
+
+          if (progress < 1) {
+            animationFrame = requestAnimationFrame(animate);
+          }
+        };
+
+        setDisplayValue(0);
+        animationFrame = requestAnimationFrame(animate);
+        observer.disconnect();
+      },
+      { threshold: 0.6 },
+    );
+
+    observer.observe(element);
+
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(animationFrame);
+    };
+  }, [value]);
+
+  return <span ref={metricRef}>{displayValue}{suffix}</span>;
+}
+
 export default function Home() {
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    if (typeof window === "undefined") {
-      return "dark";
-    }
-
-    const storedTheme = window.localStorage.getItem("theme");
-    const systemPrefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-    if (storedTheme === "light" || storedTheme === "dark") {
-      return storedTheme;
-    }
-
-    return systemPrefersDark ? "dark" : "light";
-  });
+  const theme = useSyncExternalStore(subscribeToTheme, getThemeSnapshot, getServerThemeSnapshot);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("about");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem("theme", theme);
   }, [theme]);
 
   useEffect(() => {
@@ -376,9 +449,53 @@ export default function Home() {
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+
+    const revealTargets = document.querySelectorAll<HTMLElement>(
+      ".portfolio-main > section:not(.hero-section), .portfolio-main .portfolio-card",
+    );
+
+    if (revealTargets.length === 0) {
+      return;
+    }
+
+    revealTargets.forEach((target) => target.classList.add("scroll-reveal"));
+    document.documentElement.classList.add("has-scroll-reveal");
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) {
+            return;
+          }
+
+          entry.target.classList.add("is-visible");
+          observer.unobserve(entry.target);
+        });
+      },
+      { threshold: 0.12, rootMargin: "0px 0px -32px 0px" },
+    );
+
+    revealTargets.forEach((target) => observer.observe(target));
+
+    return () => {
+      observer.disconnect();
+      document.documentElement.classList.remove("has-scroll-reveal");
+      revealTargets.forEach((target) => {
+        target.classList.remove("scroll-reveal", "is-visible");
+      });
+    };
+  }, []);
+
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <header className="sticky top-0 z-50 border-b border-[var(--border)] bg-[var(--surface)]/90 backdrop-blur-xl">
+    <div className="portfolio-page min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <header className="site-header sticky top-0 z-50 border-b border-[var(--border)] bg-[var(--surface)]/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <a href="#top" className="flex items-center gap-3" aria-label="Abhilash Potegaonkar home">
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--text-strong)] text-xs font-semibold text-[var(--bg)]">
@@ -413,7 +530,7 @@ export default function Home() {
             <button
               type="button"
               aria-label={theme === "dark" ? "Activate light theme" : "Activate dark theme"}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              onClick={() => saveTheme(theme === "dark" ? "light" : "dark")}
               className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-strong)]"
             >
               {theme === "dark" ? <SunMedium size={18} /> : <MoonStar size={18} />}
@@ -453,26 +570,27 @@ export default function Home() {
         ) : null}
       </header>
 
-      <main id="top" className="mx-auto max-w-6xl px-4 pb-20 pt-10 sm:px-6 lg:px-8 lg:pt-16">
-        <section className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
-          <div>
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.24em] text-[var(--text-soft)]">
-              <Code2 size={12} />
-              Frontend Developer
+      <main id="top" className="portfolio-main mx-auto max-w-6xl px-4 pb-20 pt-10 sm:px-6 lg:px-8 lg:pt-16">
+        <section className="hero-section grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
+          <div className="hero-copy">
+            <div className="hero-badge mb-5 inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[0.68rem] font-semibold uppercase tracking-[0.24em] text-[var(--text-soft)]">
+              <Layers3 size={12} />
+              Frontend Developer · UI Engineering
             </div>
 
-            <h1 className="max-w-2xl text-4xl font-semibold tracking-[-0.06em] text-[var(--text-strong)] sm:text-5xl lg:text-[4rem] lg:leading-[1.05]">
-              Building scalable interfaces with React &amp; Next.js.
+            <h1 className="hero-title max-w-2xl text-4xl font-semibold tracking-[-0.06em] text-[var(--text-strong)] sm:text-5xl lg:text-[4rem] lg:leading-[1.05]">
+              Thoughtful interfaces for{" "}
+              <span className="hero-emphasis">real-world work.</span>
             </h1>
 
-            <p className="mt-6 max-w-xl text-lg leading-8 text-[var(--text-soft)]">
-              Frontend Developer with 3+ years of experience building ERP and SaaS applications with React, TypeScript and Next.js.
+            <p className="hero-intro mt-6 max-w-xl text-lg leading-8 text-[var(--text-soft)]">
+              I turn complex ERP and SaaS workflows into clear, responsive experiences with React, Next.js, and TypeScript.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <a
                 href="#projects"
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[#031421] shadow-[0_12px_30px_rgba(56,189,248,0.32)] hover:translate-y-[-1px] hover:bg-[var(--accent-strong)]"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-[var(--accent-foreground)] shadow-[0_8px_20px_rgba(25,25,20,0.12)] hover:translate-y-[-1px] hover:bg-[var(--accent-strong)]"
               >
                 View Projects
                 <ArrowUpRight size={16} />
@@ -495,8 +613,8 @@ export default function Home() {
                 <BriefcaseBusiness size={14} />
                 LinkedIn
               </a>
-              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/8 px-3 py-1.5 text-emerald-400">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--accent-soft)] px-3 py-1.5 text-[var(--accent)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                 Open to opportunities
               </span>
             </div>
@@ -509,54 +627,103 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="relative">
-            <div className="absolute -left-10 top-8 h-28 w-28 rounded-full bg-[var(--accent-soft)] blur-3xl" />
-            <div className="absolute -right-6 bottom-8 h-32 w-32 rounded-full bg-[var(--accent-soft)] blur-3xl" />
-
-            <div className="relative overflow-hidden rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_25px_80px_rgba(2,6,23,0.48)]">
-              <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
-                <div>
-                  <p className="text-[0.68rem] uppercase tracking-[0.24em] text-[var(--muted)]">Profile</p>
-                  <h2 className="mt-2 text-xl font-semibold text-[var(--text-strong)]">Abhilash Girish Potegaonkar</h2>
+          <div className="hero-visual relative">
+            <div className="dashboard-showcase relative" aria-hidden="true">
+              <div className="dashboard-window relative overflow-hidden rounded-[1.7rem] border p-3 shadow-[0_20px_50px_rgba(20,18,15,0.12)] sm:p-4">
+                <div className="dashboard-chrome flex items-center justify-between border-b px-1 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-stone-500" />
+                      <span className="h-2 w-2 rounded-full bg-stone-400" />
+                      <span className="h-2 w-2 rounded-full bg-stone-300" />
+                    </div>
+                    <span className="ml-2 text-[10px] tracking-wide text-neutral-400">workspace / overview</span>
+                  </div>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[9px] font-medium uppercase tracking-[0.14em] text-neutral-300">
+                    UI preview
+                  </span>
                 </div>
-                <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-[10px] uppercase tracking-[0.2em] text-[var(--text-soft)]">
-                  Pune, India
-                </span>
-              </div>
 
-              <div className="mt-5 rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-soft)] p-4">
-                <p className="text-[0.68rem] uppercase tracking-[0.24em] text-[var(--muted)]">TypeScript</p>
-                <pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-sm leading-7 text-[var(--text)]">
-{`interface Developer {
-  name: "Abhilash";
-  stack: ["React", "Next.js", "TypeScript"];
-  focus: "ERP & SaaS";
-}`}
-                </pre>
-              </div>
+                <div className="grid grid-cols-[2.8rem_1fr] sm:grid-cols-[3.4rem_1fr]">
+                  <aside className="dashboard-sidebar flex flex-col items-center gap-4 border-r py-4">
+                    <span className="mb-1 flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent)] text-[10px] font-bold text-[var(--accent-foreground)]">A</span>
+                    <span className="dashboard-nav-item dashboard-nav-current"><Layers3 size={15} /></span>
+                    <span className="dashboard-nav-item"><Users size={15} /></span>
+                    <span className="dashboard-nav-item"><BriefcaseBusiness size={15} /></span>
+                    <span className="dashboard-nav-item"><Sparkles size={15} /></span>
+                  </aside>
 
-              <div className="mt-5 grid gap-3">
-                <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-3">
-                  <span className="text-sm text-[var(--text-soft)]">Role</span>
-                  <span className="text-sm font-medium text-[var(--text)]">Frontend Developer</span>
-                </div>
-                <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-3">
-                  <span className="text-sm text-[var(--text-soft)]">Focus</span>
-                  <span className="text-right text-sm font-medium text-[var(--text)]">React · Next.js · TypeScript</span>
-                </div>
-                <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-3">
-                  <span className="text-sm text-[var(--text-soft)]">Experience</span>
-                  <span className="text-sm font-medium text-[var(--text)]">3+ Years</span>
+                  <div className="min-w-0 p-3 sm:p-4">
+                    <div className="mb-4 flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[9px] uppercase tracking-[0.18em] text-neutral-400">People / Overview</p>
+                        <h2 className="mt-1 text-sm font-semibold text-white sm:text-base">Team overview</h2>
+                      </div>
+                      <span className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[9px] text-neutral-300">Last 30 days</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="dashboard-stat rounded-xl border p-3">
+                        <p className="text-[9px] text-neutral-400">Internal users</p>
+                        <div className="mt-1 flex items-end justify-between gap-1">
+                          <strong className="text-lg font-semibold leading-none text-white sm:text-xl">5,000+</strong>
+                          <span className="text-[9px] text-neutral-400">ERP + SaaS</span>
+                        </div>
+                        <div className="mt-3 h-1 rounded-full bg-white/10"><div className="h-full w-3/4 rounded-full bg-[var(--accent)]" /></div>
+                      </div>
+                      <div className="dashboard-stat rounded-xl border p-3">
+                        <p className="text-[9px] text-neutral-400">Build time</p>
+                        <div className="mt-1 flex items-end justify-between gap-1">
+                          <strong className="text-lg font-semibold leading-none text-white sm:text-xl">-47%</strong>
+                          <span className="text-[9px] text-[#e6a083]">improved</span>
+                        </div>
+                        <div className="mt-3 h-1 rounded-full bg-white/10"><div className="h-full w-2/3 rounded-full bg-[#e6a083]" /></div>
+                      </div>
+                    </div>
+
+                    <div className="dashboard-stat mt-2 rounded-xl border p-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-[10px] font-medium text-neutral-100">Workflow activity</p>
+                          <p className="mt-0.5 text-[9px] text-neutral-400">A clearer view of everyday work</p>
+                        </div>
+                        <span className="flex items-center gap-1.5 text-[9px] text-neutral-300"><span className="h-1.5 w-1.5 rounded-full bg-[#e6a083]" />Updated</span>
+                      </div>
+                      <div className="dashboard-chart mt-3 flex h-24 items-end gap-2 border-b border-white/10 px-1">
+                        {[42, 68, 53, 86, 61, 96, 74].map((height, index) => (
+                          <div key={index} className="flex h-full flex-1 items-end">
+                            <span className="dashboard-bar w-full rounded-t-sm" style={{ height: `${height}%`, opacity: 0.45 + index * 0.07 }} />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-2 flex justify-between px-1 text-[8px] text-neutral-500">
+                        {["M", "T", "W", "T", "F", "S", "S"].map((day, index) => <span key={`${day}-${index}`}>{day}</span>)}
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[#e6a083]"><Check size={13} /></span>
+                        <div>
+                          <p className="text-[9px] font-medium text-neutral-100">Built around people</p>
+                          <p className="text-[8px] text-neutral-400">Thoughtful UI, reliable workflows</p>
+                        </div>
+                      </div>
+                      <ArrowUpRight size={14} className="text-[#e6a083]" />
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="mt-20 grid gap-4 border-y border-[var(--border)] bg-[var(--surface)] py-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <section className="metrics-strip mt-20 grid gap-4 border-y border-[var(--border)] bg-[var(--surface)] py-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {profileMetrics.map((metric) => (
-            <div key={metric.label} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] p-4">
-              <p className="text-3xl font-semibold tracking-[-0.06em] text-[var(--text-strong)]">{metric.value}</p>
+            <div key={metric.label} className="metric-card rounded-2xl border border-[var(--border)] bg-[var(--surface-soft)] p-4">
+              <p className="text-3xl font-semibold tracking-[-0.06em] text-[var(--text-strong)]">
+                <AnimatedMetric value={metric.value} suffix={metric.suffix} />
+              </p>
               <p className="mt-2 text-sm text-[var(--text-soft)]">{metric.label}</p>
             </div>
           ))}
@@ -570,7 +737,7 @@ export default function Home() {
           />
 
           <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-            <div className="rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_20px_60px_rgba(2,6,23,0.18)]">
+            <div className="portfolio-card rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_20px_60px_rgba(2,6,23,0.18)]">
               <p className="text-base leading-8 text-[var(--text-soft)]">
                 I build enterprise frontend systems that turn complex business processes into clear, scalable, and reliable user experiences. My work focuses on ERP and SaaS dashboards, operational workflows, RBAC-driven access patterns, and form-heavy experiences where consistency, speed, and usability matter.
               </p>
@@ -579,7 +746,7 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="rounded-[2rem] border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg-elevated),var(--surface-strong))] p-6 text-[var(--text)] shadow-[0_20px_60px_rgba(2,6,23,0.22)]">
+            <div className="portfolio-card rounded-[2rem] border border-[var(--border)] bg-[var(--surface-strong)] p-6 text-[var(--text)] shadow-[0_20px_60px_rgba(2,6,23,0.12)]">
               <p className="text-[0.68rem] font-semibold uppercase tracking-[0.24em] text-[var(--muted)]">Professional Summary</p>
               <ul className="mt-5 space-y-3 text-sm leading-7 text-[var(--text-soft)]">
                 <li className="flex gap-2"><span className="mt-2 text-[var(--accent)]">•</span><span>Design and build enterprise frontend systems for complex operational workflows</span></li>
@@ -593,7 +760,7 @@ export default function Home() {
 
           <div className="mt-10 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {strengths.map(({ title, description, icon: Icon }) => (
-              <div key={title} className="rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[0_16px_40px_rgba(2,6,23,0.08)]">
+              <div key={title} className="portfolio-card rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[0_16px_40px_rgba(2,6,23,0.08)]">
                 <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
                   <Icon size={18} />
                 </div>
@@ -613,7 +780,7 @@ export default function Home() {
 
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {skillGroups.map((group) => (
-              <div key={group.title} className="rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5">
+              <div key={group.title} className="portfolio-card rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5">
                 <h3 className="mb-4 text-lg font-semibold text-[var(--text-strong)]">{group.title}</h3>
                 <div className="flex flex-wrap gap-2">
                   {group.items.map((item) => (
@@ -690,80 +857,98 @@ export default function Home() {
         <section id="projects" className="scroll-mt-24 py-20">
           <SectionHeader
             eyebrow="Projects"
-            title="Selected work"
-            description="Professional system work spanning enterprise operations, dashboards and highly interactive workflow products."
+            title="Selected case studies"
+            description="A closer look at the product problems, interface decisions, and engineering outcomes behind my work."
           />
 
-          <article className="mb-8 overflow-hidden rounded-[2rem] border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg-elevated),var(--surface-strong))] p-5 shadow-[0_25px_80px_rgba(2,6,23,0.2)] sm:p-7">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--text)]">
-                Full-Stack AI
-              </span>
-              <span className="text-sm text-[var(--muted)]">Enterprise SaaS · RAG</span>
+          <article className="portfolio-card case-study-card mb-8 overflow-hidden rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-strong)] p-5 sm:p-8">
+            <div className="case-study-meta flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+              <div className="flex items-center gap-3">
+                <span className="case-study-number">01</span>
+                <span className="text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">AI product · Enterprise SaaS</span>
+              </div>
+              <span className="text-xs text-[var(--text-soft)]">Full-stack · RBAC · RAG</span>
             </div>
 
-            <div className="mt-5 grid gap-8 xl:grid-cols-[1.2fr_0.8fr]">
+            <div className="mt-6 grid gap-8 xl:grid-cols-[1.05fr_0.95fr]">
               <div>
-                <h3 className="text-2xl font-semibold text-[var(--text-strong)] sm:text-3xl">Enterprise AI Copilot</h3>
-                <p className="mt-4 max-w-3xl text-sm leading-7 text-[var(--text-soft)]">
+                <h3 className="text-2xl font-semibold tracking-[-0.035em] text-[var(--text-strong)] sm:text-3xl">Enterprise AI Copilot</h3>
+                <p className="mt-4 max-w-3xl text-base leading-7 text-[var(--text-soft)]">
                   An enterprise AI assistant built with Next.js and TypeScript, featuring secure authentication, role-based access control, employee directory management, AI-powered chat, and Retrieval-Augmented Generation (RAG).
                 </p>
 
                 <div className="mt-5 flex flex-wrap gap-2">
-                  {["Next.js", "React", "TypeScript", "Auth.js", "Prisma", "PostgreSQL", "RAG", "AI/LLM integration", "Tailwind CSS", "shadcn/ui"].map((tech) => (
+                  {["Next.js", "React", "TypeScript", "Auth.js", "Prisma", "PostgreSQL", "RAG", "Server-Sent Events"].map((tech) => (
                     <span key={tech} className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] text-[var(--text-soft)]">
                       {tech}
                     </span>
                   ))}
                 </div>
 
-                <ul className="mt-6 space-y-3 text-sm leading-7 text-[var(--text-soft)]">
-                  {[
-                    "Authentication and role-based access control for Admin, HR, Manager, and Employee roles.",
-                    "Secure employee directory with role-based data access.",
-                    "AI chat with streaming responses over Server-Sent Events (SSE) and RAG-powered knowledge answers.",
-                    "Embeddings and vector search integration for knowledge retrieval.",
-                    "Server-side session validation, request validation, and rate limiting.",
-                    "Modular AI integration with the existing local LLM/provider architecture.",
-                  ].map((point) => (
-                    <li key={point} className="flex gap-3">
-                      <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
-                      <span>{point}</span>
-                    </li>
-                  ))}
+                <div className="mt-7 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="case-study-label">Challenge</p>
+                    <p className="mt-2 text-sm leading-6 text-[var(--text-soft)]">Give employees useful AI answers without exposing information beyond their role.</p>
+                  </div>
+                  <div>
+                    <p className="case-study-label">Approach</p>
+                    <p className="mt-2 text-sm leading-6 text-[var(--text-soft)]">Combine role-aware access with streamed, knowledge-grounded responses.</p>
+                  </div>
+                </div>
+
+                <ul className="mt-6 space-y-3 border-t border-[var(--border)] pt-5 text-sm leading-6 text-[var(--text-soft)]">
+                  <li className="flex gap-3"><Check size={15} className="mt-1 shrink-0 text-[var(--accent)]" /><span>RBAC for Admin, HR, Manager, and Employee roles, including a protected employee directory.</span></li>
+                  <li className="flex gap-3"><Check size={15} className="mt-1 shrink-0 text-[var(--accent)]" /><span>Streaming chat over SSE with embeddings and vector search for RAG responses.</span></li>
+                  <li className="flex gap-3"><Check size={15} className="mt-1 shrink-0 text-[var(--accent)]" /><span>Server-side validation, rate limiting, and modular local LLM integration.</span></li>
                 </ul>
               </div>
 
-              <div className="flex min-h-64 flex-col justify-center rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_18px_60px_rgba(5,8,18,0.18)] sm:p-8">
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent-strong)]">
-                  <BrainCircuit size={34} strokeWidth={1.6} aria-hidden="true" />
+              <div className="case-study-preview flex min-h-72 flex-col rounded-[1.25rem] border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5" aria-hidden="true">
+                <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <BrainCircuit size={18} strokeWidth={1.7} />
+                    </span>
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--text-strong)]">Knowledge assistant</p>
+                      <p className="mt-0.5 text-[10px] text-[var(--text-soft)]">Role-aware workspace</p>
+                    </div>
+                  </div>
+                  <span className="case-study-label">Illustrative UI</span>
                 </div>
-                <p className="mt-6 text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">Enterprise AI Copilot</p>
-                <div className="mt-4 flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--text-soft)]">
-                  <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2">Employee question</span>
-                  <ArrowUpRight size={14} className="text-[var(--accent-strong)]" aria-hidden="true" />
-                  <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2">Knowledge retrieval</span>
-                  <ArrowUpRight size={14} className="text-[var(--accent-strong)]" aria-hidden="true" />
-                  <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2">AI response</span>
+
+                <div className="mt-5 ml-auto max-w-[82%] rounded-2xl rounded-br-md bg-[var(--surface-soft)] px-4 py-3 text-xs leading-5 text-[var(--text)]">
+                  How do I submit a leave request?
                 </div>
-                <p className="mt-5 text-sm leading-6 text-[var(--text-soft)]">
-                  Role-aware assistance grounded in enterprise knowledge.
-                </p>
+
+                <div className="mt-3 flex max-w-[92%] gap-3 rounded-2xl rounded-bl-md border border-[var(--border)] bg-[var(--surface-strong)] px-4 py-3">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"><Sparkles size={13} /></span>
+                  <p className="text-xs leading-5 text-[var(--text-soft)]">Here are the steps from your company&apos;s leave policy.</p>
+                </div>
+
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-5">
+                  <span className="inline-flex items-center gap-2 text-[10px] text-[var(--text-soft)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />Source: Leave policy
+                  </span>
+                  <span className="rounded-full border border-[var(--border)] px-2.5 py-1 text-[9px] uppercase tracking-[0.14em] text-[var(--muted)]">Illustration</span>
+                </div>
               </div>
             </div>
           </article>
 
-          <article className="overflow-hidden rounded-[2rem] border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg-elevated),var(--surface-strong))] p-5 shadow-[0_25px_80px_rgba(2,6,23,0.26)] sm:p-7">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--text)]">
-                Featured Project
-              </span>
-              <span className="text-sm text-[var(--muted)]">{projects[0].domain}</span>
+          <article className="portfolio-card case-study-card overflow-hidden rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-strong)] p-5 sm:p-8">
+            <div className="case-study-meta flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+              <div className="flex items-center gap-3">
+                <span className="case-study-number">02</span>
+                <span className="text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">People operations · HRMS</span>
+              </div>
+              <span className="text-xs text-[var(--text-soft)]">UI engineering · Performance</span>
             </div>
 
-            <div className="mt-5 grid gap-8 xl:grid-cols-[1.2fr_0.8fr]">
+            <div className="mt-6 grid gap-8 xl:grid-cols-[1.05fr_0.95fr]">
               <div>
-                <h3 className="text-2xl font-semibold text-[var(--text-strong)] sm:text-3xl">{projects[0].name}</h3>
+                <h3 className="text-2xl font-semibold tracking-[-0.035em] text-[var(--text-strong)] sm:text-3xl">{projects[0].name}</h3>
+                <p className="mt-4 max-w-2xl text-base leading-7 text-[var(--text-soft)]">A faster, more stable HR workflow for attendance, leave, and employee operations.</p>
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   {projects[0].stack.map((tech) => (
@@ -773,18 +958,18 @@ export default function Home() {
                   ))}
                 </div>
 
-                <div className="mt-6 flex flex-wrap gap-4">
+                <div className="mt-6 grid grid-cols-3 gap-2 sm:gap-4">
                   <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                    <p className="text-[0.68rem] uppercase tracking-[0.22em] text-[var(--muted)]">Build Time</p>
-                    <p className="mt-2 text-2xl font-semibold text-[var(--text-strong)]">47%</p>
+                    <p className="text-[0.62rem] uppercase tracking-[0.14em] text-[var(--muted)]">Build time</p>
+                    <p className="mt-2 text-xl font-semibold text-[var(--text-strong)] sm:text-2xl">-47%</p>
                   </div>
                   <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                    <p className="text-[0.68rem] uppercase tracking-[0.22em] text-[var(--muted)]">Stability</p>
-                    <p className="mt-2 text-2xl font-semibold text-[var(--text-strong)]">40%</p>
+                    <p className="text-[0.62rem] uppercase tracking-[0.14em] text-[var(--muted)]">Stability</p>
+                    <p className="mt-2 text-xl font-semibold text-[var(--text-strong)] sm:text-2xl">+40%</p>
                   </div>
                   <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-                    <p className="text-[0.68rem] uppercase tracking-[0.22em] text-[var(--muted)]">Downtime</p>
-                    <p className="mt-2 text-2xl font-semibold text-[var(--text-strong)]">Zero</p>
+                    <p className="text-[0.62rem] uppercase tracking-[0.14em] text-[var(--muted)]">Downtime</p>
+                    <p className="mt-2 text-xl font-semibold text-[var(--text-strong)] sm:text-2xl">Zero</p>
                   </div>
                 </div>
 
@@ -809,13 +994,14 @@ export default function Home() {
           </article>
 
           <div className="mt-8 grid gap-6 lg:grid-cols-2">
-            {projects.slice(1).map((project) => (
-              <article key={project.name} className="rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_18px_50px_rgba(2,6,23,0.12)] transition-all duration-200 hover:-translate-y-1 hover:border-[var(--border-strong)]">
+            {projects.slice(1).map((project, index) => (
+              <article key={project.name} className="portfolio-card case-study-card rounded-[1.5rem] border border-[var(--border)] bg-[var(--surface-strong)] p-5 sm:p-6">
                 <div className="mb-4 flex items-center justify-between gap-3">
-                  <span className="text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">{project.domain}</span>
-                  <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-[10px] uppercase tracking-[0.2em] text-[var(--text-soft)]">
-                    Project
+                  <span className="flex items-center gap-2 text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                    <span className="case-study-number">{String(index + 3).padStart(2, "0")}</span>
+                    {project.domain}
                   </span>
+                  <span className="case-study-label">Case study</span>
                 </div>
 
                 <h3 className="text-2xl font-semibold text-[var(--text-strong)]">{project.name}</h3>
@@ -855,7 +1041,7 @@ export default function Home() {
 
           <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {certifications.map((certification) => (
-              <article key={certification.name} className="rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_18px_50px_rgba(2,6,23,0.12)]">
+              <article key={certification.name} className="portfolio-card rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_18px_50px_rgba(2,6,23,0.12)]">
                 <p className="text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">{certification.issuer}</p>
                 <h3 className="mt-4 text-xl font-semibold text-[var(--text-strong)]">{certification.name}</h3>
                 <p className="mt-2 text-sm text-[var(--text-soft)]">{certification.date}</p>
@@ -876,14 +1062,14 @@ export default function Home() {
           />
 
           <div className="grid gap-6 md:grid-cols-2">
-            <article className="rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-6">
+            <article className="portfolio-card rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-6">
               <p className="text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">PG-DAC</p>
               <h3 className="mt-3 text-xl font-semibold text-[var(--text-strong)]">C-DAC, Pune</h3>
               <p className="mt-2 text-sm text-[var(--text-soft)]">September 2022 — March 2023</p>
               <p className="mt-4 text-sm text-[var(--text-soft)]">Post Graduate Diploma in Advanced Computing (Information Technology)</p>
             </article>
 
-            <article className="rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-6">
+            <article className="portfolio-card rounded-[1.75rem] border border-[var(--border)] bg-[var(--surface)] p-6">
               <p className="text-[0.68rem] font-semibold uppercase tracking-[0.22em] text-[var(--muted)]">B.E. Engineering</p>
               <h3 className="mt-3 text-xl font-semibold text-[var(--text-strong)]">College of Engineering Hadapsar, Pune</h3>
               <p className="mt-2 text-sm text-[var(--text-soft)]">2019</p>
@@ -893,7 +1079,7 @@ export default function Home() {
         </section>
 
         <section id="contact" className="scroll-mt-24 py-20">
-          <div className="rounded-[2rem] border border-[var(--border)] bg-[linear-gradient(135deg,var(--bg-elevated),var(--surface-strong))] p-7 text-[var(--text)] shadow-[0_25px_80px_rgba(2,6,23,0.22)] sm:p-10">
+          <div className="contact-card rounded-[2rem] border border-[var(--border)] bg-[var(--surface-strong)] p-7 text-[var(--text)] shadow-[0_18px_50px_rgba(25,25,20,0.1)] sm:p-10">
             <p className="text-[0.68rem] font-semibold uppercase tracking-[0.24em] text-[var(--muted)]">Contact</p>
             <h2 className="mt-4 max-w-2xl text-3xl font-semibold tracking-[-0.04em] text-[var(--text-strong)] sm:text-4xl">
               Let&apos;s build something useful.
